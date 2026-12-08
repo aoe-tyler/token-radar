@@ -12,7 +12,8 @@
 // for categories whose real pricing evidence — fees or revenue — the snapshot does not carry at
 // all (bridges, derivatives, aggregators), and for rows priced off the whole market.
 
-import { ageDays, finite, round4, type SnapshotProtocol, type Snapshot } from './types.ts';
+import { ageDays, compareText, finite, round4, type SnapshotProtocol, type Snapshot } from './types.ts';
+import { failsPeerPoolScreen, recordsToken } from './token-status.ts';
 
 /** Distribution of one peer group's market-cap/TVL multiples. */
 export interface PeerStats {
@@ -59,24 +60,79 @@ export function familyOf(category: string | null): string {
   return CATEGORY_FAMILY[category] ?? 'other';
 }
 
-/** The multiples of the protocols whose tokens trade: market cap over TVL, both from the snapshot. */
-function tradingMultiples(snapshot: Snapshot): Map<string, number[]> {
-  const byCategory = new Map<string, number[]>();
-  for (const p of snapshot.protocols) {
-    if (p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== null) {
-      const list = byCategory.get(p.category) ?? [];
-      list.push(p.mcap_usd / p.tvl_usd);
-      byCategory.set(p.category, list);
-    }
-  }
-  return byCategory;
+/** One trading protocol admitted to the peer pools, with the multiple the market gives it. */
+interface PoolPeer {
+  name: string;
+  category: string;
+  mcap_usd: number;
+  tvl_usd: number;
+  /** Market cap over TVL, unrounded: rounding is a display concern, never a pricing one. */
+  multiple: number;
 }
 
-/** Median and quartiles of a sample, by rank (deterministic, no interpolation). */
+/** The identity of the token a record trades: its CoinGecko id where it has one, else its ticker, else itself. */
+function tokenKey(p: SnapshotProtocol): string {
+  const gecko = p.gecko_id?.trim().toLowerCase();
+  if (gecko) return `gecko:${gecko}`;
+  const symbol = p.symbol?.trim().toLowerCase();
+  if (symbol) return `symbol:${symbol}`;
+  return `slug:${p.slug}`;
+}
+
+/**
+ * The peer pool: the protocols whose tokens trade, admitted under the same hygiene as the
+ * candidate side. A record enters only with a recorded token, a positive market cap and positive
+ * TVL, and only if it passes the peer-pool screen (token-status.ts): no wrappers, staking
+ * receipts, exchanges or chains price a launch candidate. Deployments of one token count once —
+ * the same market cap repeated against several TVL denominators would overweight that token and
+ * distort its ratio — so of each token only the deployment with the largest TVL is kept (ties
+ * broken by slug, so the choice never depends on the snapshot's row order).
+ */
+function poolPeers(snapshot: Snapshot): PoolPeer[] {
+  const byToken = new Map<string, SnapshotProtocol>();
+  for (const p of snapshot.protocols) {
+    if (!recordsToken(p) || p.mcap_usd === null || p.mcap_usd <= 0 || p.tvl_usd <= 0) continue;
+    if (failsPeerPoolScreen(p)) continue;
+    const key = tokenKey(p);
+    const current = byToken.get(key);
+    if (current === undefined || p.tvl_usd > current.tvl_usd || (p.tvl_usd === current.tvl_usd && p.slug < current.slug)) {
+      byToken.set(key, p);
+    }
+  }
+  return [...byToken.values()].map((p) => ({
+    name: p.name,
+    category: p.category!,
+    mcap_usd: p.mcap_usd!,
+    tvl_usd: p.tvl_usd,
+    multiple: p.mcap_usd! / p.tvl_usd,
+  }));
+}
+
+/**
+ * Median and quartiles of a sample, by linear interpolation at index (n − 1) × q: the median of an
+ * even sample is the mean of its two middle observations, and the quartiles sit between ranks the
+ * same way. (The rank-pick rule this replaces read the third of four observations as the median
+ * and the maximum as P75 — at exactly the four-peer threshold where category pricing starts, that
+ * overstated both.)
+ */
 export function peerStats(values: number[]): PeerStats {
   const x = [...values].sort((a, b) => a - b);
-  const at = (q: number): number => x[Math.min(x.length - 1, Math.floor(q * x.length))]!;
+  const at = (q: number): number => {
+    if (x.length === 1) return x[0]!;
+    const pos = (x.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return x[lo]! + (x[hi]! - x[lo]!) * (pos - lo);
+  };
   return { n: x.length, median: at(0.5), p25: at(0.25), p75: at(0.75) };
+}
+
+/** A trading peer as the dashboard shows it: one row of a comparison table. */
+export interface DisplayPeer {
+  name: string;
+  mcap_usd: number;
+  tvl_usd: number;
+  multiple: number;
 }
 
 /** Every pricing basis the model can use: per category, per family, and the whole market. */
@@ -84,45 +140,62 @@ export interface PeerBook {
   byCategory: Map<string, PeerStats>;
   byFamily: Map<string, PeerStats>;
   global: PeerStats;
-  /** Trading peers per category, best first, for the dashboard's comparison tables (at most 4 each). */
-  peersByCategory: Map<string, { name: string; mcap_usd: number; tvl_usd: number; multiple: number }[]>;
+  /**
+   * Illustrative peers per category and per family (at most 4 each), drawn from the very pool
+   * that priced the board — same screens, same deduplication — so a comparison table can never
+   * show a protocol the model itself would not admit.
+   */
+  peersByCategory: Map<string, DisplayPeer[]>;
+  peersByFamily: Map<string, DisplayPeer[]>;
 }
 
-/** Build the peer book once from the snapshot. */
-export function buildPeerBook(snapshot: Snapshot): PeerBook {
-  const multiples = tradingMultiples(snapshot);
-  const byCategory = new Map<string, PeerStats>();
-  const familyValues = new Map<string, number[]>();
-  const all: number[] = [];
-  for (const [category, values] of multiples) {
-    byCategory.set(category, peerStats(values));
-    const fam = familyOf(category);
-    familyValues.set(fam, [...(familyValues.get(fam) ?? []), ...values]);
-    all.push(...values);
-  }
-  const byFamily = new Map<string, PeerStats>();
-  for (const [fam, values] of familyValues) byFamily.set(fam, peerStats(values));
-
-  const peersByCategory = new Map<string, { name: string; mcap_usd: number; tvl_usd: number; multiple: number }[]>();
-  for (const p of snapshot.protocols) {
-    if (p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && p.category !== null) {
-      const list = peersByCategory.get(p.category) ?? [];
-      list.push({ name: p.name, mcap_usd: p.mcap_usd, tvl_usd: p.tvl_usd, multiple: round4(p.mcap_usd / p.tvl_usd) });
-      peersByCategory.set(p.category, list);
-    }
-  }
-  // The four peers shown are the ones nearest the category median, not the largest: a comp table
-  // meant to justify a median should show what the middle of the market looks like, outliers and
-  // all would argue against the very number they are meant to support. Display order is by
-  // multiple, so the spread reads left to right.
-  for (const [category, list] of peersByCategory) {
-    const median = byCategory.get(category)!.median;
-    list.sort((a, b) =>
+/**
+ * The four pool members nearest a pool's median multiple, shown as illustrations of the pool that
+ * priced a row — not the pool itself. Nearest the median, not the largest: a comp table meant to
+ * justify a median should show what the middle of the market looks like. Display order is by
+ * multiple, so the spread reads left to right; every tie-break ends in fields the table prints,
+ * so two peers that tie on every key serialize identically and their order cannot leak the
+ * snapshot's row order into the output bytes.
+ */
+function nearestFour(peers: PoolPeer[], median: number): DisplayPeer[] {
+  return [...peers]
+    .sort((a, b) =>
       Math.abs(Math.log(a.multiple / median)) - Math.abs(Math.log(b.multiple / median)) ||
-      b.mcap_usd - a.mcap_usd || (a.name < b.name ? -1 : 1));
-    peersByCategory.set(category, list.slice(0, 4).sort((a, b) => a.multiple - b.multiple || (a.name < b.name ? -1 : 1)));
+      b.mcap_usd - a.mcap_usd || compareText(a.name, b.name) || b.tvl_usd - a.tvl_usd)
+    .slice(0, 4)
+    .sort((a, b) => a.multiple - b.multiple || compareText(a.name, b.name) || b.tvl_usd - a.tvl_usd || b.mcap_usd - a.mcap_usd)
+    .map((p) => ({ name: p.name, mcap_usd: p.mcap_usd, tvl_usd: p.tvl_usd, multiple: round4(p.multiple) }));
+}
+
+/** Build the peer book once from the snapshot: one pool, every basis and display drawn from it. */
+export function buildPeerBook(snapshot: Snapshot): PeerBook {
+  const peers = poolPeers(snapshot);
+  const categoryValues = new Map<string, number[]>();
+  const familyValues = new Map<string, number[]>();
+  const categoryPeers = new Map<string, PoolPeer[]>();
+  const familyPeers = new Map<string, PoolPeer[]>();
+  const all: number[] = [];
+  const push = <T>(map: Map<string, T[]>, key: string, value: T): void => {
+    const list = map.get(key) ?? [];
+    list.push(value);
+    map.set(key, list);
+  };
+  for (const peer of peers) {
+    push(categoryValues, peer.category, peer.multiple);
+    push(familyValues, familyOf(peer.category), peer.multiple);
+    push(categoryPeers, peer.category, peer);
+    push(familyPeers, familyOf(peer.category), peer);
+    all.push(peer.multiple);
   }
-  return { byCategory, byFamily, global: peerStats(all), peersByCategory };
+  const byCategory = new Map<string, PeerStats>();
+  for (const [category, values] of categoryValues) byCategory.set(category, peerStats(values));
+  const byFamily = new Map<string, PeerStats>();
+  for (const [family, values] of familyValues) byFamily.set(family, peerStats(values));
+  const peersByCategory = new Map<string, DisplayPeer[]>();
+  for (const [category, list] of categoryPeers) peersByCategory.set(category, nearestFour(list, byCategory.get(category)!.median));
+  const peersByFamily = new Map<string, DisplayPeer[]>();
+  for (const [family, list] of familyPeers) peersByFamily.set(family, nearestFour(list, byFamily.get(family)!.median));
+  return { byCategory, byFamily, global: peerStats(all), peersByCategory, peersByFamily };
 }
 
 /** The sanity cap on a point-estimate multiple: past it, a thin peer set is quoting an outlier, not a price. */
@@ -137,9 +210,17 @@ function pickBasis(category: string | null, book: PeerBook): { stats: PeerStats;
   if (cat !== undefined && cat.n >= MIN_CATEGORY_PEERS) {
     return { stats: cat, basis: 'category', label: `${category} peers`, confidence: cat.n >= 8 ? 'high' : 'med' };
   }
-  const fam = book.byFamily.get(familyOf(category));
+  // The family step pools only the named families of like categories. 'other' is not a family:
+  // it is the residual bucket for categories the map does not name, and its screened pool mixes
+  // unlike businesses (token lockers, a launchpad, AI protocols, a collateral manager) that share
+  // no economics with the rows it would price — in this snapshot the only rows that fell to it
+  // were watchlist-kept staking and wrapper products, none of which those peers resemble. An
+  // unmapped category therefore skips the family step and prices off the whole market, an
+  // average that at least does not pretend to be a comp set.
+  const family = familyOf(category);
+  const fam = family === 'other' ? undefined : book.byFamily.get(family);
   if (fam !== undefined && fam.n >= MIN_FAMILY_PEERS) {
-    return { stats: fam, basis: 'family', label: `${familyOf(category)} family peers`, confidence: fam.n >= 8 ? 'med' : 'low' };
+    return { stats: fam, basis: 'family', label: `${family} family peers`, confidence: fam.n >= 8 ? 'med' : 'low' };
   }
   return { stats: book.global, basis: 'global', label: 'all trading protocols', confidence: 'low' };
 }

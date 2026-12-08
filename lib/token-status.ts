@@ -2,8 +2,8 @@
 // and whether a tokenless record is a launch candidate or a derivative of something that trades.
 //
 // The language matters: the snapshot is DefiLlama's record, not ground truth, so this file never
-// decides a protocol "has no token" — only that it records none. A gecko_id, a symbol or a market
-// cap on the record is treated as the token existing; all three absent is a candidate, and then
+// decides a protocol "has no token" — only that it records none. A usable gecko_id or symbol, or
+// a positive market cap, is treated as the token existing; all three absent is a candidate, and then
 // the derivative screen decides whether the candidate is a launch of its own or a wrapper,
 // staking receipt or bridged copy of an asset that already trades.
 
@@ -38,9 +38,30 @@ export function baseName(name: string): string {
   return name.replace(VERSIONED, '');
 }
 
-/** Whether the record itself carries a token: a CoinGecko id, a ticker, or a market cap. */
+/**
+ * Whether the record itself carries a token: a usable CoinGecko id, a usable ticker, or a positive
+ * market cap. Evidence has to be evidence: an empty or whitespace-only identifier string proves
+ * nothing, and a market cap of zero or less is a placeholder, not a price — but a populated
+ * identifier establishes a recorded token even when the row carries no usable market cap.
+ */
 export function recordsToken(p: SnapshotProtocol): boolean {
-  return p.gecko_id !== null || p.symbol !== null || p.mcap_usd !== null;
+  const identifier = (s: string | null): boolean => s !== null && s.trim().length > 0;
+  return identifier(p.gecko_id) || identifier(p.symbol) || (p.mcap_usd !== null && p.mcap_usd > 0);
+}
+
+/**
+ * Whether a trading record is barred from the peer pools that price other protocols. The pools
+ * apply the same screens as the candidate side — a tokenized wrapper, an exchange, a staking
+ * receipt or a chain itself must not price a launch candidate — plus the chain bar itself:
+ * a chain's own multiple is its whole economy over its own TVL, not a protocol comp.
+ */
+export function failsPeerPoolScreen(p: SnapshotProtocol): boolean {
+  if (p.category === null) return true;
+  if (p.category === 'CEX' || p.category === 'Chain') return true;
+  if (DERIVATIVE_CATEGORIES.has(p.category)) return true;
+  if (DERIVATIVE_WORD.test(p.name)) return true;
+  if (EXCHANGE_PREFIX.test(p.name)) return true;
+  return false;
 }
 
 /** The classification of one protocol. `reason` names the single rule that decided an exclusion. */

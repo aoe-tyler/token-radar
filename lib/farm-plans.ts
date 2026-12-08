@@ -1,10 +1,23 @@
 // Farm plans: what a reader would actually do to build a genuine usage record on each protocol
-// before any launch. Plans are generated per protocol from its own record — its category picks the
-// template, its first chain and TVL fill in the venue and the size — and every plan carries the
-// same honesty clause: the snapshot records no points programme and no promised airdrop for any of
-// these protocols, so every step is labelled speculative. No step invents a points scheme, a
-// snapshot date or a number of transactions to hit; the cadence steps describe real usage a
-// protocol can see, sized so a small wallet can carry them.
+// before any launch — written to claim only what the snapshot can carry.
+//
+// The structure separates fact from hypothesis, the same five steps for every protocol:
+//   1. Snapshot evidence — the record itself: name, category, the chains it lists, its TVL, and
+//      the absence of a token in its fields. Absence in a record is not proof of absence.
+//   2. Verify before acting — official site and addresses, product availability, any published
+//      campaign terms. Campaign and token status beyond the snapshot are unverified, and no
+//      reward is assumed anywhere in the plan.
+//   3. An optional genuine-use action, conditional on the product actually offering it and on
+//      the reader wanting the exposure. Sizes are the reader's own: the snapshot carries no
+//      gas price, slippage or fee from which a sensible amount could be derived, so no step
+//      names one.
+//   4. The risk and exit check specific to the protocol's category — liquidation for credit,
+//      redemption terms for vaults, bridge security for bridges, settlement for prediction
+//      markets — because that is where a plan earns or loses its credibility.
+//   5. Uncertainty and record-keeping: no reward assumed, keep records, check the exit first.
+// No step asserts a reward mechanism, an eligibility rule, a qualifying window or a cost the
+// record cannot establish, and the first chain a record lists is called a recorded chain —
+// the snapshot does not say it is the protocol's home chain or the best place to use it.
 
 import { familyOf } from './valuation.ts';
 import type { SnapshotProtocol } from './types.ts';
@@ -15,25 +28,21 @@ export interface FarmPlan {
   summary: string;
 }
 
-/** The size of a sensible test position, from the protocol's own TVL: big pools absorb more. */
-function capitalFor(tvl: number): number {
-  if (tvl >= 1_000_000_000) return 250;
-  if (tvl >= 250_000_000) return 150;
-  if (tvl >= 50_000_000) return 100;
-  return 50;
+/** The chains the record lists, capped for print; the honest phrase when it lists none. */
+function recordedChains(p: SnapshotProtocol): string {
+  if (p.chains.length === 0) return 'no chain recorded';
+  const shown = p.chains.slice(0, 3).join(', ');
+  return p.chains.length > 3 ? `${shown} and ${p.chains.length - 3} more` : shown;
 }
 
-/** How long to hold, from the protocol's age: younger protocols get the longer qualifying window. */
-function holdDaysFor(age: number | null): number {
-  if (age === null) return 45;
-  if (age < 180) return 60;
-  if (age < 365) return 45;
-  return 30;
+/** Where an action would happen: the first chain the record lists, named as a record, not a home. */
+function venue(p: SnapshotProtocol): string {
+  return p.chains.length > 0 ? `on the recorded chain ${p.chains[0]}` : 'on a chain it actually supports — the record lists none';
 }
 
-/** The protocol's home chain as the record names it, or a neutral phrase. */
-function chainOf(p: SnapshotProtocol): string {
-  return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+/** The board line's chain suffix: the first recorded chain, or the honest absence. */
+function chainSuffix(p: SnapshotProtocol): string {
+  return p.chains.length > 0 ? ` — recorded chain ${p.chains[0]}` : ' — no chain recorded';
 }
 
 /**
@@ -41,7 +50,8 @@ function chainOf(p: SnapshotProtocol): string {
  * field, so the noun is read off the protocol's name and slug first (a name that says Perps,
  * dTAO or Lightning names its own product) and off its category second. Nothing here invents a
  * pool, market or subnet the record does not name: where no keyword speaks, the category's
- * generic surface is used with the protocol's own name attached.
+ * generic surface is used with the protocol's own name attached, and every step that uses the
+ * noun makes the action conditional on the product actually offering it.
  */
 function productNoun(p: SnapshotProtocol): string {
   const text = `${p.name} ${p.slug}`.toLowerCase();
@@ -50,8 +60,9 @@ function productNoun(p: SnapshotProtocol): string {
   if (text.includes('lightning')) return 'payment channels';
   if (text.includes('prediction')) return 'event markets';
   const c = (p.category ?? '').toLowerCase();
-  if (c.includes('dex')) return text.includes('swap') ? 'swap pools' : 'liquidity pools';
+  if (c === 'dexs') return text.includes('swap') ? 'swap pools' : 'liquidity pools';
   if (c.includes('prediction')) return 'event markets';
+  if (c.includes('options vault')) return 'options vaults';
   if (c.includes('option')) return 'options markets';
   if (c.includes('derivative') || c.includes('basis')) return 'derivatives markets';
   if (c.includes('cdp')) return 'CDP vaults';
@@ -74,102 +85,123 @@ function productNoun(p: SnapshotProtocol): string {
   return 'core product';
 }
 
-/** The core action and a second surface, per category: the two steps that make a plan this protocol's. */
-function actionsFor(p: SnapshotProtocol, chain: string, capital: number): { core: string; second: string; short: string } {
+/** The optional action and the category-specific risk check: steps 3 and 4 of the plan. */
+function actionAndRisk(p: SnapshotProtocol): { action: string; risk: string; short: string } {
   const name = p.name;
   const noun = productNoun(p);
+  const venueText = venue(p);
   const c = (p.category ?? '').toLowerCase();
   const fam = familyOf(p.category);
-  if (c.includes('dex')) {
+  if (c === 'dexs') {
     return {
-      core: `Swap about $${capital} through ${name}'s ${noun} on ${chain}, trading a pair you would trade anyway rather than wash volume, so the activity reads as real demand.`,
-      second: `Add a small position to ${name}'s most active pool on ${chain} and leave it in range; liquidity that stays is the record market makers cannot fake cheaply.`,
-      short: `Swap and provide liquidity in ${name}'s ${noun} on ${chain}`,
+      action: `If you want the exposure: swap through ${name}'s ${noun} ${venueText} in sizes you would trade anyway, or provide liquidity if it offers pools — an amount you set yourself, sized as money you can afford to lose entirely. Check current network fees, slippage and withdrawal terms before acting; the snapshot carries none of them.`,
+      risk: `Risk and exit check: swaps carry slippage and price impact that grow with size. For a liquidity position, impermanent loss is real and fees are not guaranteed; in a concentrated pool a position earns nothing while the price sits outside its range. Confirm how a position is withdrawn before opening one.`,
+      short: `Swap or provide liquidity in ${name}'s ${noun}${chainSuffix(p)}`,
+    };
+  }
+  if (c.includes('prediction')) {
+    return {
+      action: `If you want the exposure and it is lawful where you are: take small positions in ${name}'s ${noun} ${venueText}, in events you have an actual view on, sized as money you can afford to lose entirely. Prediction markets are not margined trading — no step here assumes margin, funding or leverage.`,
+      risk: `Risk and exit check: positions settle by the market's own resolution rules and oracle, and disputed resolutions happen. Funds are typically locked until the event resolves, and some jurisdictions bar these markets entirely — confirm you may use it before depositing.`,
+      short: `Take positions in ${name}'s ${noun}${chainSuffix(p)}`,
+    };
+  }
+  if (c.includes('option')) {
+    return {
+      action: `If you want the exposure: use ${name}'s ${noun} ${venueText} only if it offers them to you directly, in sizes you set yourself and can afford to lose entirely. Check the current premium, expiry and settlement terms on the product itself; the snapshot carries none of them.`,
+      risk: `Risk and exit check: a bought option's premium can expire worthless, and a sold option's liability can exceed the premium taken. Read the expiry, exercise and settlement terms before opening anything, and confirm the position can be closed early.`,
+      short: `Use ${name}'s ${noun}${chainSuffix(p)}`,
+    };
+  }
+  if (c.includes('derivative') || c.includes('basis')) {
+    return {
+      action: `If it offers margined trading and you want the exposure: take small positions in ${name}'s ${noun} ${venueText}, sized as money you can afford to lose entirely. Check margin requirements, funding and fees on the product itself first; the snapshot carries none of them.`,
+      risk: `Risk and exit check: margined positions can be liquidated, and funding payments accrue while they are open — note your liquidation price before entering and keep margin in reserve. Confirm the withdrawal route and its cost while the position is calm, not during a move.`,
+      short: `Trade small size in ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (fam === 'credit' || c.includes('lend') || c.includes('cdp')) {
+    // Uncollateralised lending has no liquidation to warn about: the lender's risk is the
+    // borrower, so its risk check names default and underwriting instead of a health factor.
+    if (c.includes('uncollateralized')) {
+      return {
+        action: `If you want the exposure: supply an asset you hold to ${name}'s ${noun} ${venueText} — an amount you set yourself, sized as money you can afford to lose entirely. Check current rates, borrower terms and fees on the product itself; the snapshot carries none of them.`,
+        risk: `Risk and exit check: uncollateralised lending is repaid out of borrowers' credit, not seized collateral — the risk is default, and it is underwritten by whoever the product says underwrites it. Check who borrows, what happens on a default, and the withdrawal terms before supplying.`,
+        short: `Supply to ${name}'s ${noun}${chainSuffix(p)}`,
+      };
+    }
     return {
-      core: `Supply about $${capital} of a major stablecoin to an active market in ${name}'s ${noun} on ${chain}; supplied capital at work is the usage a lending launch rewards first.`,
-      second: `If you borrow, borrow small against that supply and keep the position's health factor comfortably above 1.5, checking the liquidation price before you walk away.`,
-      short: `Supply to ${name}'s ${noun} on ${chain} (borrow small if at all)`,
-    };
-  }
-  if (c.includes('derivative') || c.includes('option') || c.includes('prediction')) {
-    return {
-      core: `Fund about $${capital} of margin in ${name}'s ${noun} on ${chain} and take small positions you close out over days, not minutes, watching the funding rate and your liquidation price.`,
-      second: `Use more than one market on ${name} over the holding period, so the record shows a trader, not a single lucky ticket.`,
-      short: `Trade small, hedged size in ${name}'s ${noun} on ${chain}`,
+      action: `If you want the exposure: supply an asset you hold to ${name}'s ${noun} ${venueText}, or open a collateralised position if it offers one — an amount you set yourself, sized as money you can afford to lose entirely. Check current rates and fees on the product itself; the snapshot carries none of them.`,
+      risk: `Risk and exit check: borrowing against collateral can be liquidated — note the liquidation price and keep the position's health factor comfortably in surplus. Rates are variable, and withdrawing supplied assets depends on the market's available liquidity at the time.`,
+      short: `Supply to ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (fam === 'vaults' || c.includes('yield') || c.includes('curator') || c.includes('allocator')) {
     return {
-      core: `Deposit about $${capital} into ${name}'s ${noun} on ${chain}; pick a vault with visible deposits and withdrawals, not the newest one.`,
-      second: `Read the vault's redemption terms before depositing: note any queue or lock, and split a second small deposit across a different ${name} vault a week later.`,
-      short: `Deposit into ${name}'s ${noun} on ${chain}`,
+      action: `If it exposes a public deposit surface and you want the exposure: deposit into one of ${name}'s ${noun} ${venueText}, an amount you set yourself and can afford to lose entirely. Curator and allocator products may not take direct deposits at all — verify the actual product surface first rather than assuming a vault is open to you.`,
+      risk: `Risk and exit check: read the redemption terms before depositing — queues, locks and notice periods decide when you can leave, and the strategy and underlying assets under a vault carry their own risk beneath the headline yield. Confirm a withdrawal has actually been exercised by others.`,
+      short: `Deposit into ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (c.includes('rwa')) {
     return {
-      core: `Where you are eligible, subscribe about $${capital} to ${name}'s ${noun} on ${chain} and hold them; some RWA venues run KYC, so expect an eligibility check first.`,
-      second: `Keep the subscription confirmations and statements: for real-world-asset venues the paper trail is the position.`,
-      short: `Subscribe to ${name}'s ${noun} on ${chain}`,
+      action: `Where you are eligible: subscribe to ${name}'s ${noun} ${venueText} only if it offers subscriptions to you directly, in an amount you set yourself. Real-world-asset venues commonly run eligibility and KYC checks, and some are closed to retail entirely.`,
+      risk: `Risk and exit check: redemption can be restricted, windowed or at the issuer's discretion, and the claim ultimately rests on an off-chain counterparty. Keep the subscription confirmations and statements — for these venues the paper trail is part of the position.`,
+      short: `Subscribe to ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (c.includes('bridge')) {
     return {
-      core: `Move about $${capital} across one real route of ${name}'s ${noun} — funds you actually need on ${chain} — and use them there instead of bridging straight back.`,
-      second: `Repeat the route in the other direction a week later with a smaller amount, so both directions carry a record.`,
-      short: `Move funds over ${name}'s ${noun} to ${chain} and use them there`,
+      action: `Move funds you genuinely need on the other side across one of ${name}'s ${noun} — funds you intend to use at the destination, in an amount you set yourself. A one-way trip made for a real purpose is the whole action; nothing here asks for volume in both directions.`,
+      risk: `Risk and exit check: a bridge's security model — custodial, multisig or trust-minimised — is the position's main risk, and arrival times vary. Check the return route and its cost before sending, and verify the destination address on the protocol's own site.`,
+      short: `Bridge funds you need across ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (c.includes('nft')) {
     return {
-      core: `Place bids and complete one purchase you actually want on ${name}'s ${noun} on ${chain}, with about $${capital} of budget; completed trades count, cancelled listings do not.`,
-      second: `List one item you own at a realistic price and let it sit; a two-sided record is worth more than buys alone.`,
-      short: `Bid and trade on ${name}'s ${noun} on ${chain}`,
+      action: `If you want the items: buy or list on ${name}'s ${noun} ${venueText} at prices you would accept without any further motive, with a budget you set yourself. Check the marketplace's fees and royalty terms on the product itself before trading.`,
+      risk: `Risk and exit check: NFT positions are illiquid — a floor price is a listing, not an exit. Assume anything bought may be unsellable at a fair price for a long time, and verify contract addresses before signing anything.`,
+      short: `Trade on ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (c.includes('insurance')) {
     return {
-      core: `Buy about $${capital} of cover from ${name}'s ${noun} on ${chain} for a position you genuinely hold elsewhere, and keep the policy for its full term.`,
-      second: `Note the claim conditions in your log before you need them; cover you cannot claim on is a cost, not a farm.`,
-      short: `Buy real cover from ${name}'s ${noun} on ${chain}`,
+      action: `If you hold a position it covers: buy cover from ${name}'s ${noun} ${venueText} for that position, for an amount and term you choose. Cover bought for an exposure you do not have is a cost with no hedge in it.`,
+      risk: `Risk and exit check: claim conditions and exclusions decide whether cover pays — read them before buying, not after an incident. Note the claims process and its timeline in your own records.`,
+      short: `Buy real cover from ${name}'s ${noun}${chainSuffix(p)}`,
     };
   }
   if (c.includes('chain')) {
     return {
-      core: `Bridge about $${capital} to ${name} and use its native apps — a swap, a lend, a mint — so the activity lands on the chain itself, not just the bridge.`,
-      second: `Keep a small balance on the chain and transact in more than one week; chains reward residents, not tourists.`,
+      action: `Use ${name}'s native applications — a swap, a lend, a mint — with funds you moved there for that purpose, in amounts you set yourself. This record is chain-level, so the activity that means anything is use of the chain itself, not the transfer that got the funds there.`,
+      risk: `Risk and exit check: getting funds onto and off the chain carries the bridge risk of whatever route you use, and the chain's own economics are outside this record. Keep a small reserve for fees and confirm the exit route before moving a larger sum.`,
       short: `Move funds onto ${name} and use its native apps`,
     };
   }
   if (c.includes('privacy')) {
     return {
-      core: `Use ${name}'s ${noun} on ${chain} with a small amount, about $${capital}, following its own compliance guidance exactly; privacy tools punish improvisation.`,
-      second: `Keep complete records of deposits and withdrawals for your own accounts; you may need to prove the trail later.`,
-      short: `Use ${name}'s ${noun} carefully on ${chain}`,
+      action: `Use ${name}'s ${noun} ${venueText} with a small amount you set yourself, following the product's own compliance guidance exactly; privacy tools punish improvisation.`,
+      risk: `Risk and exit check: keep complete records of deposits and withdrawals for your own accounts — you may need to prove the trail later, and the compliance obligations are yours, not the tool's.`,
+      short: `Use ${name}'s ${noun} carefully${chainSuffix(p)}`,
     };
   }
   return {
-    core: `Use ${name}'s ${noun} on ${chain} with about $${capital} at stake — the deposit, trade or subscription the protocol exists for — and keep the position open.`,
-    second: `Come back in a second week and repeat the core action at a smaller size, so the record spans time rather than a single afternoon.`,
-    short: `Use ${name}'s ${noun} on ${chain}`,
+    action: `If it is offered to you and you want the exposure: use ${name}'s ${noun} ${venueText} — the deposit, trade or subscription the protocol exists for — in an amount you set yourself and can afford to lose entirely. Check current fees and terms on the product itself; the snapshot carries none of them.`,
+    risk: `Risk and exit check: smart-contract risk sits under every position here, and exit terms vary by product. Confirm how a position is closed or withdrawn, and what it costs, before opening one.`,
+    short: `Use ${name}'s ${noun}${chainSuffix(p)}`,
   };
 }
 
-/** The whole plan for one protocol: five steps, each with its cost and its time. */
-export function farmPlan(p: SnapshotProtocol, age: number | null): FarmPlan {
-  const chain = chainOf(p);
-  const capital = capitalFor(p.tvl_usd);
-  const hold = holdDaysFor(age);
-  const { core, second, short } = actionsFor(p, chain, capital);
-  const gas = capital >= 150 ? 8 : 4;
+/** The whole plan for one protocol: five steps — evidence, verify, act, risk, uncertainty. */
+export function farmPlan(p: SnapshotProtocol): FarmPlan {
+  const { action, risk, short } = actionAndRisk(p);
+  const category = p.category ?? 'uncategorised';
   const steps = [
-    `Start from a fresh wallet that holds only the funds for this farm, keep its seed phrase offline, and fund it with about $${capital} plus a little ${chain} gas money. Cost: under $3 to set up. Time: 10 minutes.`,
-    `${core} Cost: the $${capital} position plus about $${gas} of gas. Time: 15 minutes to set up.`,
-    `${second} Cost: about $2 of gas. Time: 10 minutes.`,
-    `Hold the position for at least ${hold} days and make one genuine action a week — a deposit, a swap, a vote, a claim — so the record spans more than one snapshot. Cost: about $2 of gas a week. Time: 10 minutes a week.`,
-    `Speculative throughout: this snapshot records no points programme or airdrop announcement for ${p.name}, and its campaign status beyond this record is unverified — treat any reward as a possibility, not a promise. Never pay anyone to claim, claim only from links the protocol itself publishes, and log every transaction so you can unwind. Cost: nothing to check. Time: 10 minutes.`,
+    `Snapshot evidence: ${p.name} is recorded as ${category}, on ${recordedChains(p)}, with TVL of $${p.tvl_usd.toLocaleString('en-US')} and no token in its record — no usable CoinGecko id, ticker or market cap in these fields. That is the record speaking, not proof that no token exists.`,
+    `Verify before acting: find ${p.name}'s official site and contract addresses through its own channels, confirm the product is live and open to you, and read any published campaign terms for yourself. Campaign and token status beyond this snapshot are unverified, and no reward is assumed.`,
+    action,
+    risk,
+    `Uncertainty and records: nothing in this record establishes that a token, a points programme or an airdrop will ever exist for ${p.name}, and this plan assumes none. Keep your own record of every transaction, check the exit route and its cost before entering, and never pay anyone to claim anything on the back of this plan.`,
   ];
   return { steps, summary: short };
 }

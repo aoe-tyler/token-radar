@@ -5,13 +5,13 @@
 // trading, ranked, excluded or merged — the counts must sum to the snapshot's total or the build
 // is wrong, and boardIssue below refuses a board that breaks the gate's own rules.
 
-import { ageDays, type Snapshot, type SnapshotProtocol } from './types.ts';
+import { ageDays, compareText, type Snapshot, type SnapshotProtocol } from './types.ts';
 import { baseName, classify, VERSIONED } from './token-status.ts';
-import { buildPeerBook, familyOf, peerStats, valueProtocol, type PeerBook, type Valuation } from './valuation.ts';
+import { buildPeerBook, familyOf, valueProtocol, type DisplayPeer, type PeerBook, type Valuation } from './valuation.ts';
 import { farmPlan } from './farm-plans.ts';
 
 /** The model's version label: the dashboard names it, so a reader can tell one board from another. */
-export const MODEL_VERSION = 'peer-multiple-1';
+export const MODEL_VERSION = 'peer-multiple-3';
 
 /** One row of board.json. */
 export interface BoardRow {
@@ -39,6 +39,16 @@ export interface BoardRow {
   growth_pct: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  /**
+   * Where this row's 7-day TVL change sits inside its own category: the midrank percentile of the
+   * change among every snapshot record in the category that reports one (display only — it never
+   * enters the price). Null when the row reports no change or the category reports fewer than 8.
+   */
+  momentum_pct: number | null;
+  /** How many records in the row's category report a 7-day change: the momentum sample size. */
+  momentum_n: number;
+  /** The rank this row would hold on the capped peer multiple alone, both adjustments set to 1. */
+  baseline_rank: number;
   watchlist: boolean;
   caveat: string | null;
   farm_summary: string;
@@ -71,13 +81,8 @@ export interface Reconciliation {
   cooling: number;
 }
 
-/** A trading peer for a detail view's comparison table. */
-export interface Peer {
-  name: string;
-  mcap_usd: number;
-  tvl_usd: number;
-  multiple: number;
-}
+/** A trading peer for a detail view's comparison table: the peer book's own display shape. */
+export type Peer = DisplayPeer;
 
 /** Everything the dashboard renders. */
 export interface RadarData {
@@ -104,34 +109,16 @@ function mergeVersions(candidates: SnapshotProtocol[], watchlist: ReadonlySet<st
   const dropped = new Set<string>();
   for (const group of groups.values()) {
     if (group.length < 2 || !group.some((p) => VERSIONED.test(p.name))) continue;
-    const unversioned = group.find((p) => !VERSIONED.test(p.name));
-    const keeper = unversioned ?? [...group].sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1))[0]!;
+    // The keeper must not depend on the snapshot's row order: of the group's unversioned records
+    // the lexicographically first slug keeps the seat (a plain find() would keep whichever the
+    // input happened to list first); with none unversioned, the largest TVL wins, ties by slug.
+    const unversioned = group.filter((p) => !VERSIONED.test(p.name)).sort((a, b) => compareText(a.slug, b.slug));
+    const keeper = unversioned[0] ?? [...group].sort((a, b) => b.tvl_usd - a.tvl_usd || compareText(a.slug, b.slug))[0]!;
     for (const p of group) {
       if (p !== keeper && !watchlist.has(p.slug)) dropped.add(p.slug);
     }
   }
   return { kept: candidates.filter((p) => !dropped.has(p.slug)), merged: dropped.size };
-}
-
-/** The trading peers of a family nearest its median, for detail views whose category has too few of its own. */
-function familyPeers(snapshot: Snapshot): Map<string, Peer[]> {
-  const byFamily = new Map<string, Peer[]>();
-  for (const p of snapshot.protocols) {
-    if (p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0) {
-      const fam = familyOf(p.category);
-      const list = byFamily.get(fam) ?? [];
-      list.push({ name: p.name, mcap_usd: p.mcap_usd, tvl_usd: p.tvl_usd, multiple: Math.round((p.mcap_usd / p.tvl_usd) * 1e4) / 1e4 });
-      byFamily.set(fam, list);
-    }
-  }
-  for (const [fam, list] of byFamily) {
-    const median = peerStats(list.map((x) => x.multiple)).median;
-    list.sort((a, b) =>
-      Math.abs(Math.log(a.multiple / median)) - Math.abs(Math.log(b.multiple / median)) ||
-      b.mcap_usd - a.mcap_usd || (a.name < b.name ? -1 : 1));
-    byFamily.set(fam, list.slice(0, 4).sort((a, b) => a.multiple - b.multiple || (a.name < b.name ? -1 : 1)));
-  }
-  return byFamily;
 }
 
 /** Build the whole board and the dashboard's data from the snapshot. */
@@ -167,12 +154,47 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const excludedByReasonSorted: Record<string, number> = {};
   for (const reason of Object.keys(excludedByReason).sort()) excludedByReasonSorted[reason] = excludedByReason[reason]!;
 
+  // Momentum populations: every snapshot record in a category that reports a 7-day change,
+  // trading or not — the percentile places a row among its category's records, not among the
+  // board's survivors. Sorted once so each row's midrank is two counts, not a search.
+  const changesByCategory = new Map<string, number[]>();
+  for (const p of snapshot.protocols) {
+    if (p.category === null || p.change_7d === null) continue;
+    const list = changesByCategory.get(p.category) ?? [];
+    list.push(p.change_7d);
+    changesByCategory.set(p.category, list);
+  }
+  for (const list of changesByCategory.values()) list.sort((a, b) => a - b);
+  /** Midrank percentile (ties share the middle of their rank span), or null when unscoreable. */
+  const momentumOf = (p: SnapshotProtocol): { pct: number | null; n: number } => {
+    if (p.category === null) return { pct: null, n: 0 };
+    const list = changesByCategory.get(p.category) ?? [];
+    if (p.change_7d === null || list.length < 8) return { pct: null, n: list.length };
+    let less = 0;
+    let equal = 0;
+    for (const v of list) {
+      if (v < p.change_7d) less++;
+      else if (v === p.change_7d) equal++;
+    }
+    return { pct: Math.round((100 * (less + 0.5 * equal)) / list.length), n: list.length };
+  };
+
   const scored = kept.map((p) => {
     const v = valueProtocol(p, snapshot.as_of, book);
-    const plan = farmPlan(p, v.age_days);
+    const plan = farmPlan(p);
     return { p, v, plan };
   });
-  scored.sort((a, b) => b.v.implied_value_usd - a.v.implied_value_usd || b.p.tvl_usd - a.p.tvl_usd || (a.p.slug < b.p.slug ? -1 : 1));
+  scored.sort((a, b) => b.v.implied_value_usd - a.v.implied_value_usd || b.p.tvl_usd - a.p.tvl_usd || compareText(a.p.slug, b.p.slug));
+
+  // The baseline board: the same rows priced on the capped peer multiple alone, both adjustments
+  // set to 1. A detail view can then say what the adjustments bought the row — or cost it —
+  // instead of asking the reader to take the combined figure on faith.
+  const baselineRank = new Map<string, number>();
+  [...scored]
+    .sort((a, b) =>
+      Math.max(1, Math.round(b.p.tvl_usd * b.v.multiple_applied)) - Math.max(1, Math.round(a.p.tvl_usd * a.v.multiple_applied)) ||
+      b.p.tvl_usd - a.p.tvl_usd || compareText(a.p.slug, b.p.slug))
+    .forEach((s, i) => baselineRank.set(s.p.slug, i + 1));
 
   const board: BoardRow[] = scored.map((s, i) => ({
     rank: i + 1,
@@ -199,6 +221,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     growth_pct: s.v.growth_pct,
     growth_multiplier: s.v.growth_multiplier,
     maturity_multiplier: s.v.maturity_multiplier,
+    momentum_pct: momentumOf(s.p).pct,
+    momentum_n: momentumOf(s.p).n,
+    baseline_rank: baselineRank.get(s.p.slug)!,
     watchlist: watchlist.has(s.p.slug),
     caveat: caveats.get(s.p.slug) ?? null,
     farm_summary: s.plan.summary,
@@ -207,7 +232,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
 
   const live: LiveRow[] = snapshot.protocols
     .filter((p) => p.mcap_usd !== null && p.mcap_usd > 0)
-    .sort((a, b) => b.mcap_usd! - a.mcap_usd! || (a.slug < b.slug ? -1 : 1))
+    .sort((a, b) => b.mcap_usd! - a.mcap_usd! || compareText(a.slug, b.slug))
     .slice(0, 40)
     .map((p) => ({
       slug: p.slug,
@@ -233,10 +258,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     cooling: board.filter((r) => r.change_7d !== null && r.change_7d <= -25).length,
   };
 
+  // Both display books come from the peer book that priced the board, and their keys are written
+  // in sorted order: a map populated in snapshot order would serialize its keys in whatever
+  // order the input arrived, and data.js must be byte-identical for any input order.
   const peersByCategory: Record<string, Peer[]> = {};
-  for (const [category, list] of book.peersByCategory) peersByCategory[category] = list;
+  for (const category of [...book.peersByCategory.keys()].sort()) peersByCategory[category] = book.peersByCategory.get(category)!;
   const peersByFamily: Record<string, Peer[]> = {};
-  for (const [fam, list] of familyPeers(snapshot)) peersByFamily[fam] = list;
+  for (const family of [...book.peersByFamily.keys()].sort()) peersByFamily[family] = book.peersByFamily.get(family)!;
 
   const radar: RadarData = {
     as_of: snapshot.as_of,

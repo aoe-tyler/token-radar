@@ -53,6 +53,11 @@ export function round4(n: number): number {
   return Math.round(n * 1e4) / 1e4;
 }
 
+/** Total order on strings for sort comparators: -1, 0 or 1 — never a false 1 when the strings are equal. */
+export function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** The snapshot out of a file's text, refused unless it is the shape the radar scores. */
 export function parseSnapshot(text: string): Snapshot {
   let raw: unknown;
