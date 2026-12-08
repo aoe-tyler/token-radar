@@ -38,6 +38,11 @@ for (const r of rows) {
     check(typeof step === 'string' && step.length >= 20 && step.length <= 600, `${r.slug}: a farm step is outside 20-600 chars (${step?.length})`);
   }
 }
+// The board's farm line is generated per protocol (its own name, product surface and home chain):
+// the top 30 rows must not repeat one another's line.
+const top30 = rows.slice(0, 30);
+check(new Set(top30.map((r) => r.farm_summary)).size === top30.length, 'rows: farm summaries repeat within the top 30');
+
 const rec = board.reconciliation;
 const excludedTotal = Object.values(rec.excluded_by_reason).reduce((a, n) => a + n, 0);
 check(rec.tokenized + rec.ranked + rec.excluded === rec.protocols, 'reconciliation: tokenized + ranked + excluded != protocols');
