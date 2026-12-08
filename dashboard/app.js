@@ -28,13 +28,17 @@ function fmtPct(v) {
 function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/** The display word for a confidence level, used wherever the level is printed as text. */
+function confWord(level) {
+  return level === 'high' ? 'High' : level === 'med' ? 'Medium' : 'Low';
+}
 /** The three-segment confidence bar: high fills 3, medium 2, low 1, coloured by level. */
 function confBar(level) {
   const filled = level === 'high' ? 3 : level === 'med' ? 2 : 1;
   const cls = level === 'high' ? 'on-h' : level === 'med' ? 'on-m' : 'on-l';
   let bars = '';
   for (let i = 0; i < 3; i++) bars += `<i class="${i < filled ? cls : ''}"></i>`;
-  return `<span class="confbar">${bars}</span><span class="conf-label">${level}</span>`;
+  return `<span class="confbar">${bars}</span><span class="conf-label">${confWord(level)}</span>`;
 }
 
 /** The page state: filters, sort, view, and the open protocol if any. */
@@ -44,12 +48,18 @@ const state = { view: 'board', q: '', category: '', chain: '', conf: '', watchOn
 function stateFromUrl() {
   const u = new URLSearchParams(location.search);
   if (u.get('view') === 'live') state.view = 'live';
-  state.category = u.get('category') ?? '';
-  state.chain = u.get('chain') ?? '';
-  state.conf = u.get('conf') ?? '';
+  // Pin only values the controls themselves offer: an unknown sort key would break the
+  // comparator lookup, and an unknown filter value would silently match nothing while the
+  // control falls back to "All". Anything unrecognised falls back to the default state.
+  const categories = new Set(ROWS.map((r) => r.category).filter(Boolean));
+  const chains = new Set(ROWS.flatMap((r) => r.chains));
+  const pick = (v, ok) => (v !== null && ok(v) ? v : '');
+  state.category = pick(u.get('category'), (v) => categories.has(v));
+  state.chain = pick(u.get('chain'), (v) => chains.has(v));
+  state.conf = pick(u.get('conf'), (v) => ['high', 'med', 'low'].includes(v));
   state.q = u.get('q') ?? '';
   state.watchOnly = u.get('watchlist') === '1';
-  state.sort = u.get('sort') ?? 'implied';
+  state.sort = ['implied', 'tvl', 'change', 'age'].includes(u.get('sort')) ? u.get('sort') : 'implied';
   state.slug = u.get('slug');
 }
 
@@ -101,8 +111,14 @@ function renderPills(rows) {
   let html = `<span class="count">Showing <b>${shown}</b> / ${ROWS.length} ranked</span>` + pills.map((p) => `<span class="pill">${p}</span>`).join('');
   if (pills.length > 0) {
     const totalTvl = rows.reduce((a, r) => a + r.tvl_usd, 0);
-    const medianImplied = rows.length === 0 ? 0 : [...rows].sort((a, b) => a.implied_value_usd - b.implied_value_usd)[Math.floor(rows.length / 2)].implied_value_usd;
-    html += `<span class="count">· combined TVL <b>${fmtUSD(totalTvl)}</b> · median implied <b>${fmtUSD(medianImplied)}</b> · ranks shown are global board ranks</span>`;
+    // The standard median: the middle value, or the mean of the two middle values on an
+    // even count. An empty result set has no median, and says so instead of showing $0.
+    const byImplied = [...rows].sort((a, b) => a.implied_value_usd - b.implied_value_usd);
+    const mid = Math.floor(byImplied.length / 2);
+    const medianImplied = byImplied.length === 0 ? null
+      : byImplied.length % 2 === 1 ? byImplied[mid].implied_value_usd
+      : (byImplied[mid - 1].implied_value_usd + byImplied[mid].implied_value_usd) / 2;
+    html += `<span class="count">· combined TVL <b>${fmtUSD(totalTvl)}</b> · median implied <b>${medianImplied === null ? '—' : fmtUSD(medianImplied)}</b> · ranks shown are global board ranks</span>`;
   }
   document.getElementById('pills').innerHTML = html;
 }
@@ -120,12 +136,12 @@ function renderCoverage() {
   };
   const parts = Object.entries(r.excluded_by_reason).map(([reason, n]) => `${n} ${labels[reason] ?? reason}`);
   const famCounts = {};
-  for (const row of ROWS.slice(0, 20)) famCounts[row.family] = (famCounts[row.family] ?? 0) + 1;
+  for (const row of ROWS.filter((row) => row.rank <= 20)) famCounts[row.family] = (famCounts[row.family] ?? 0) + 1;
   const [topFam, topFamN] = Object.entries(famCounts).sort((a, b) => b[1] - a[1])[0];
   document.getElementById('coverage').innerHTML =
     `Coverage: <b>${r.protocols}</b> protocols with TVL at or above the ${fmtUSD(RADAR.floor_usd)} snapshot floor = <b>${r.tokenized}</b> already trading + <b>${r.ranked}</b> ranked + <b>${r.excluded}</b> not ranked (${parts.join(' · ')}). ` +
     `Confidence: <b>high</b> a deep peer set, <b>med</b> a workable one, <b>low</b> thin peers or a peer range past twenty to one; bridge, derivatives and aggregator rows, and any row priced off the whole market, sit one grade lower — the snapshot carries no fee or revenue figures for them. ` +
-    `Concentration: the <b>${esc(topFam)}</b> family holds <b>${topFamN} of the top 20</b> seats — one peer group prices the head of the board, so up there the order mostly tracks TVL.`;
+    `Concentration: <b>${topFamN} of the top 20</b> rows by global rank are priced off the <b>${esc(topFam)}</b> peer family.`;
 }
 
 /** One board row. */
@@ -182,7 +198,7 @@ function peersFor(row) {
   if (row.multiple_basis === 'family') {
     return { peers: RADAR.peers_by_family[row.family] ?? [], note: `Illustrative examples from the pool that priced this row: the four ${row.family} family peers nearest its median multiple. The full pool holds ${row.peer_count} peers; these four are not it.` };
   }
-  return { peers: RADAR.peers_by_family[row.family] ?? [], note: `This row was priced off all trading protocols in the snapshot. Shown for context only: the four ${row.family} family peers nearest their median — illustrative, not the pool behind the price.` };
+  return { peers: RADAR.peers_by_family[row.family] ?? [], note: `This row was priced off the eligible trading peer pool — every screened, token-deduplicated protocol in the snapshot whose token trades. Shown for context only: the four ${row.family} family peers nearest their median — illustrative, not the pool behind the price.` };
 }
 
 /** The board's chrome (controls, pills, coverage line) belongs to the board, not to a detail view. */
@@ -226,7 +242,7 @@ function renderDetail() {
     <button class="back" id="back" type="button">← Back to the board</button>
     <div class="detail-head">
       <h2>${esc(r.name)}${r.watchlist ? '<span class="wl">◆ house watchlist</span>' : ''}</h2>
-      <p class="sub">${esc(r.slug)} · ${esc(r.category ?? 'Uncategorised')} · ${r.chains.map(esc).join(', ') || 'no chains recorded'} · tracked since ${r.listed_at ?? '—'} · rank #${r.rank} of ${ROWS.length}</p>
+      <p class="sub">${esc(r.slug)} · ${esc(r.category ?? 'Uncategorised')} · ${r.chains.map(esc).join(', ') || 'no chains recorded'} · listed since ${r.listed_at ?? '—'} · rank #${r.rank} of ${ROWS.length}</p>
       <p class="why"><b>Why rank #${r.rank}:</b> ${fmtUSD(r.implied_value_usd)} peer-implied circulating cap = ${fmtUSD(r.tvl_usd)} TVL × ${r.multiple_applied.toFixed(2)}× (${esc(r.basis_label)} median) × ${r.growth_multiplier.toFixed(3)} growth × ${r.maturity_multiplier.toFixed(3)} maturity. The hypothetical asset is a governance token for ${esc(r.name)}; anything it already issues or manages — a stablecoin, a vault share — is not that token.</p>
     </div>
     <div class="kv">
@@ -241,11 +257,11 @@ function renderDetail() {
         <table>
           <tr><td>TVL (snapshot)</td><td class="v">${fmtFull(r.tvl_usd)}</td></tr>
           <tr><td>Peer multiple applied — ${esc(r.basis_label)}, ${r.peer_count} peers (median ${r.peer_median_multiple.toFixed(2)}×${r.peer_median_multiple !== r.multiple_applied ? `, capped at ${r.multiple_applied.toFixed(2)}×` : ''})</td><td class="v">${r.multiple_applied.toFixed(3)}×</td></tr>
-          ${r.growth_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Growth adjustment (7d ${fmtPct(r.growth_pct)})</td><td class="v">×${r.growth_multiplier.toFixed(3)}</td></tr>`}
-          ${r.maturity_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Maturity adjustment (${r.age_days === null ? 'age unknown' : `${r.age_days} days, no token`})</td><td class="v">×${r.maturity_multiplier.toFixed(3)}</td></tr>`}
+          ${r.growth_multiplier === 1 ? '' : `<tr><td>Growth adjustment (7d ${fmtPct(r.growth_pct)})</td><td class="v">×${r.growth_multiplier.toFixed(3)}</td></tr>`}
+          ${r.maturity_multiplier === 1 ? '' : `<tr><td>Maturity adjustment (${r.age_days === null ? 'age unknown' : `${r.age_days} days, no token`})</td><td class="v">×${r.maturity_multiplier.toFixed(3)}</td></tr>`}
           <tr class="total"><td>Peer-implied circulating market cap</td><td class="v">${fmtFull(r.implied_value_usd)}</td></tr>
           <tr><td>Peer multiple scenario range (25th–75th percentile)</td><td class="v">${fmtFull(r.implied_low_usd)} – ${fmtFull(r.implied_high_usd)}</td></tr>
-          <tr><td>Confidence</td><td class="v">${r.confidence}</td></tr>
+          <tr><td>Confidence</td><td class="v">${confWord(r.confidence)}</td></tr>
           <tr><td>Rank on the peer multiple alone (adjustments at ×1)</td><td class="v">#${r.baseline_rank} of ${ROWS.length}</td></tr>
           <tr><td>7-day momentum within ${esc(r.category ?? 'its category')}</td><td class="v">${r.change_7d === null ? 'no 7-day change recorded' : r.momentum_pct === null ? `only ${r.momentum_n} records report one — too few to place` : `p${r.momentum_pct} of ${r.momentum_n} records · display only`}</td></tr>
         </table>

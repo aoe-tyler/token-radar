@@ -6,7 +6,7 @@
   --line: #232c3a;
   --text: #d9e0ea;
   --muted: #8b96a8;
-  --faint: #5d6879;
+  --faint: #75839a;
   --accent: #43c465;
   --amber: #e0a83c;
   --red: #d95f4b;
@@ -50,7 +50,7 @@ main { padding: 6px 22px 10px; }
 table.board { width: 100%; border-collapse: collapse; }
 .board th { text-align: left; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
 .board td { padding: 6px 8px; border-bottom: 1px solid #171e29; vertical-align: middle; }
-.board tbody tr { cursor: pointer; }
+#board-view tbody tr { cursor: pointer; }
 .board tbody tr:hover { background: #131a23; }
 .board th.num, .board td.n { text-align: right; }
 td.rank { color: var(--faint); font-family: var(--mono); }
