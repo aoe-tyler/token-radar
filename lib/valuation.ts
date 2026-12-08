@@ -222,7 +222,7 @@ function pickBasis(category: string | null, book: PeerBook): { stats: PeerStats;
   if (fam !== undefined && fam.n >= MIN_FAMILY_PEERS) {
     return { stats: fam, basis: 'family', label: `${family} family peers`, confidence: fam.n >= 8 ? 'med' : 'low' };
   }
-  return { stats: book.global, basis: 'global', label: 'all trading protocols', confidence: 'low' };
+  return { stats: book.global, basis: 'global', label: 'eligible trading peer pool', confidence: 'low' };
 }
 
 /**
