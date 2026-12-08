@@ -65,7 +65,7 @@ function renderStats() {
     [r.protocols, 'protocols tracked'],
     [r.protocols - r.tokenized, 'record no token'],
     [r.ranked, 'ranked on the board'],
-    [RADAR.as_of, 'snapshot date'],
+    [RADAR.as_of, 'evaluation snapshot'],
   ];
   document.getElementById('stats').innerHTML = stats.map(([v, label]) => `<div class="stat"><b>${v}</b><span>${label}</span></div>`).join('');
 }
@@ -120,8 +120,8 @@ function renderCoverage() {
   };
   const parts = Object.entries(r.excluded_by_reason).map(([reason, n]) => `${n} ${labels[reason] ?? reason}`);
   document.getElementById('coverage').innerHTML =
-    `Coverage: <b>${r.protocols}</b> protocols = <b>${r.tokenized}</b> already trading + <b>${r.ranked}</b> ranked + <b>${r.excluded}</b> not ranked (${parts.join(' · ')}). ` +
-    `Confidence: <b>high</b> a deep peer set, <b>med</b> a workable one, <b>low</b> thin peers or a peer range past twenty to one.`;
+    `Coverage: <b>${r.protocols}</b> protocols with TVL at or above the ${fmtUSD(RADAR.floor_usd)} snapshot floor = <b>${r.tokenized}</b> already trading + <b>${r.ranked}</b> ranked + <b>${r.excluded}</b> not ranked (${parts.join(' · ')}). ` +
+    `Confidence: <b>high</b> a deep peer set, <b>med</b> a workable one, <b>low</b> thin peers or a peer range past twenty to one; bridge, derivatives and aggregator rows, and any row priced off the whole market, sit one grade lower — the snapshot carries no fee or revenue figures for them.`;
 }
 
 /** One board row. */
@@ -136,7 +136,7 @@ function boardRowHtml(r) {
     <td class="n ${chg}">${fmtPct(r.change_7d)}</td>
     <td class="imp">${fmtUSD(r.implied_value_usd)}<span class="basis">${esc(r.basis_label.replace(' peers', ''))} · ${r.peer_count} peers</span></td>
     <td class="n range">${fmtUSD(r.implied_low_usd)} – ${fmtUSD(r.implied_high_usd)}</td>
-    <td class="n">${r.multiple_applied.toFixed(2)}×</td>
+    <td class="n">${(r.implied_value_usd / r.tvl_usd).toFixed(2)}×</td>
     <td>${confBar(r.confidence)}</td>
     <td class="farm">${esc(r.farm_summary)}</td>
   </tr>`;
@@ -228,8 +228,8 @@ function renderDetail() {
         <table>
           <tr><td>TVL (snapshot)</td><td class="v">${fmtFull(r.tvl_usd)}</td></tr>
           <tr><td>Peer multiple applied — ${esc(r.basis_label)}, ${r.peer_count} peers (median ${r.peer_median_multiple.toFixed(2)}×${r.peer_median_multiple !== r.multiple_applied ? `, capped at ${r.multiple_applied.toFixed(2)}×` : ''})</td><td class="v">${r.multiple_applied.toFixed(3)}×</td></tr>
-          <tr><td>Growth adjustment (7d ${fmtPct(r.growth_pct)})</td><td class="v">×${r.growth_multiplier.toFixed(3)}</td></tr>
-          <tr><td>Maturity adjustment (${r.age_days === null ? 'age unknown' : `${r.age_days} days, no token`})</td><td class="v">×${r.maturity_multiplier.toFixed(3)}</td></tr>
+          ${r.growth_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Growth adjustment (7d ${fmtPct(r.growth_pct)})</td><td class="v">×${r.growth_multiplier.toFixed(3)}</td></tr>`}
+          ${r.maturity_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Maturity adjustment (${r.age_days === null ? 'age unknown' : `${r.age_days} days, no token`})</td><td class="v">×${r.maturity_multiplier.toFixed(3)}</td></tr>`}
           <tr class="total"><td>Implied value</td><td class="v">${fmtFull(r.implied_value_usd)}</td></tr>
           <tr><td>Peer range (25th–75th percentile)</td><td class="v">${fmtFull(r.implied_low_usd)} – ${fmtFull(r.implied_high_usd)}</td></tr>
           <tr><td>Confidence</td><td class="v">${r.confidence}</td></tr>
