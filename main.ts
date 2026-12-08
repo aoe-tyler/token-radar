@@ -11,7 +11,7 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSnapshot } from './lib/types.ts';
@@ -54,9 +54,16 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ model_version: radar.model_version, as_of: snapshot.as_of, reconciliation: radar.reconciliation, rows: board })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
 
-/** Copy one directory's regular files into `to`, skipping names that start with a dot. */
+/**
+ * Copy one directory's regular files into `to`, skipping names that start with a dot. The target
+ * subdirectory — always one this program owns inside the output directory — is removed first:
+ * the dossier below is rebuilt by scanning the whole output, so a file left over from an earlier
+ * build would silently enter it and make a repeat build into the same directory differ from a
+ * clean one.
+ */
 function copyFiles(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
+  rmSync(to, { recursive: true, force: true });
   mkdirSync(to, { recursive: true });
   const copied: string[] = [];
   for (const name of readdirSync(from)) {

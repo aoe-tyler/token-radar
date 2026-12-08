@@ -24,13 +24,26 @@ with the steps to farm it.
 - **Implied value** — each protocol's TVL is multiplied by the median
   market-cap/TVL multiple of already-tokenized peers in its category
   (family pool when a category has fewer than four peers, global median
-  as a last resort), then adjusted for growth and maturity. The board
-  shows the point estimate as a scenario value with its peer 25–75th
-  percentile range, the peer count and a confidence grade next to it.
-- **Farm plans** — five concrete steps per protocol, generated from its
-  category and filled with its own chains and markets. Anything about
-  points or airdrop campaigns is labelled unverified: the snapshot
-  records no campaign status.
+  as a last resort; categories outside the named families skip the
+  family step — their residual pool mixes unlike businesses, so those
+  rows price off the whole market), then adjusted for growth and
+  maturity. Read it as a
+  peer-implied circulating market-cap proxy: it is not an FDV estimate
+  and not a prediction that a token will launch. The board shows the
+  point estimate as a scenario value with the peer multiple scenario
+  range (the peer 25–75th percentiles carried through the same formula —
+  peer dispersion, not a confidence interval), the peer count and a
+  confidence grade. The growth and maturity adjustments are modelling
+  assumptions; each detail view also shows the rank the peer multiple
+  alone would give, and a category-relative 7-day momentum percentile
+  is displayed for context (it does not enter the valuation).
+- **Farm plans** — five steps per protocol that separate what the
+  snapshot records from what it cannot: the recorded evidence, what to
+  verify first, an optional genuine-use action, the category-specific
+  risk and exit check, and the uncertainties. No reward, points
+  programme or campaign is assumed anywhere: the snapshot records no
+  campaign status, and costs are left for the reader to check live
+  rather than invented here.
 
 ## Layout
 

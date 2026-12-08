@@ -1,8 +1,8 @@
 // Eligibility audit (tooling, not part of the entry): an independent second look at the board's
 // membership and at the valuation range arithmetic, run against the sealed snapshot rather than
 // the model's own claims.
-//   1. The board's top 25 rows: their snapshot records must carry no token field (no gecko_id, no
-//      symbol, no market cap), no placeholder values, no wrapper/staking name that slipped past
+//   1. The board's top 25 rows: their snapshot records must carry no token evidence (no usable
+//      gecko_id or symbol, no positive market cap), no placeholder values, no wrapper/staking name that slipped past
 //      the derivative screen without a printed caveat, and no name that collides with a trading
 //      protocol's name or ticker.
 //   2. A sample of the excluded: every exclusion must be explained by the rule that fired — a
@@ -15,7 +15,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { classify, baseName, VERSIONED, DERIVATIVE_CATEGORIES } from './lib/token-status.ts';
+import { classify, baseName, recordsToken, VERSIONED, DERIVATIVE_CATEGORIES } from './lib/token-status.ts';
 
 const snapshotFile = process.argv[2] ?? '../token-radar-01-kit/input/snapshot.json';
 const outDir = process.argv[3] ?? 'out';
@@ -40,14 +40,14 @@ for (const p of snapshot.protocols) {
 }
 
 // --- 1. top 25 board rows ---
-const tokenized = snapshot.protocols.filter((p) => p.gecko_id !== null || p.symbol !== null || p.mcap_usd !== null);
+const tokenized = snapshot.protocols.filter((p) => recordsToken(p));
 const tokenizedNames = new Map(tokenized.map((p) => [p.name.toLowerCase(), p.slug]));
 const tokenizedSymbols = new Map(tokenized.filter((p) => p.symbol).map((p) => [p.symbol.toLowerCase(), p.slug]));
 const DERIVATIVE_NAME = /\b(wrapped|staked|staking|bridged|restaked|receipt)\b/i;
 for (const r of board.rows.slice(0, 25)) {
   const p = bySlug.get(r.slug);
-  if (p.gecko_id !== null || p.symbol !== null || p.mcap_usd !== null) {
-    hard.push(`top25: ${r.slug} is ranked but its record carries a token field (gecko_id=${p.gecko_id}, symbol=${p.symbol}, mcap=${p.mcap_usd})`);
+  if (recordsToken(p)) {
+    hard.push(`top25: ${r.slug} is ranked but its record carries token evidence (gecko_id=${p.gecko_id}, symbol=${p.symbol}, mcap=${p.mcap_usd})`);
   }
   if (DERIVATIVE_NAME.test(p.name) && !r.caveat) {
     hard.push(`top25: ${r.slug} ("${p.name}") carries a wrapper/staking word with no caveat printed`);
@@ -69,7 +69,7 @@ for (const r of board.rows) {
   if (boardNames.has(key)) notes.push(`board: "${r.name}" is ranked twice (${boardNames.get(key)}, ${r.slug})`);
   boardNames.set(key, r.slug);
   const p = bySlug.get(r.slug);
-  if (p.gecko_id !== null || p.symbol !== null || p.mcap_usd !== null) hard.push(`board: ${r.slug} ranked with a token field on its record`);
+  if (recordsToken(p)) hard.push(`board: ${r.slug} ranked with token evidence on its record`);
 }
 // Ticker collisions among trading protocols (informational: the peer book never reads symbols).
 const symbolOwners = new Map();
@@ -84,7 +84,7 @@ for (const [symbol, owners] of symbolOwners) {
 }
 
 // --- 2. excluded sample: every exclusion explained by the rule that fired ---
-const excluded = snapshot.protocols.filter((p) => !boardSlugs.has(p.slug) && !(p.gecko_id !== null || p.symbol !== null || p.mcap_usd !== null));
+const excluded = snapshot.protocols.filter((p) => !boardSlugs.has(p.slug) && !recordsToken(p));
 const sample = excluded.filter((_, i) => i % 5 === 0);
 let explained = 0;
 const reasonCounts = {};
@@ -125,4 +125,4 @@ if (hard.length > 0) {
   for (const h of hard) console.error(`  HARD  ${h}`);
   process.exit(1);
 }
-console.log(`audit: OK — top 25 clean of token fields, every exclusion explained, ranges recompute from the same adjustments`);
+console.log(`audit: OK — top 25 clean of token evidence, every exclusion explained, ranges recompute from the same adjustments`);
