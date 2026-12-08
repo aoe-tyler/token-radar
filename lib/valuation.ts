@@ -8,7 +8,9 @@
 // bounty asks: the seven-day TVL change (momentum, capped so one wild week cannot dominate) and
 // the protocol's age with no token (a record that has survived longer earns a small premium over
 // one listed last month). The point estimate is the median; the printed range is the peer
-// interquartile range carried through the same adjustments.
+// interquartile range carried through the same adjustments. Confidence also takes one step down
+// for categories whose real pricing evidence — fees or revenue — the snapshot does not carry at
+// all (bridges, derivatives, aggregators), and for rows priced off the whole market.
 
 import { ageDays, finite, round4, type SnapshotProtocol, type Snapshot } from './types.ts';
 
@@ -142,6 +144,23 @@ function pickBasis(category: string | null, book: PeerBook): { stats: PeerStats;
   return { stats: book.global, basis: 'global', label: 'all trading protocols', confidence: 'low' };
 }
 
+/**
+ * Categories the snapshot prices blind: bridges, derivatives and aggregators earn fees or revenue
+ * the snapshot does not carry (it has only TVL and market cap), so a peer multiple is weaker
+ * evidence for them than for a lending market or a vault. Rows in these categories — and any row
+ * priced off the whole market as a last resort — are graded down one confidence step for that gap.
+ */
+export const EVIDENCE_THIN_CATEGORIES: ReadonlySet<string> = new Set([
+  'Bridge', 'Cross Chain Bridge', 'Canonical Bridge',
+  'Derivatives', 'Interest Rate Derivatives', 'Options', 'Options Vault',
+  'Yield Aggregator',
+]);
+
+/** One step down the confidence ladder, floored at low. */
+function stepDown(confidence: Valuation['confidence']): Valuation['confidence'] {
+  return confidence === 'high' ? 'med' : 'low';
+}
+
 const GROWTH_FLOOR = -40;
 const GROWTH_CAP_PCT = 80;
 const GROWTH_WEIGHT = 0.3;
@@ -162,7 +181,16 @@ export function valueProtocol(p: SnapshotProtocol, asOf: string, book: PeerBook)
   const low = Math.min(implied, through(Math.min(stats.p25, RANGE_CAP)));
   const high = Math.max(implied, through(Math.min(stats.p75, RANGE_CAP)));
   // A peer range spanning more than twenty to one is a guess wearing a median's clothes: say so.
-  if (high > low * 20) confidence = confidence === 'high' ? 'med' : 'low';
+  let downgraded = false;
+  if (high > low * 20) {
+    confidence = stepDown(confidence);
+    downgraded = true;
+  }
+  // The evidence penalty lands once: a row already marked down for a wide peer range is not marked
+  // down a second time for belonging to a thin-evidence category, and a global-basis row already
+  // sits at low, where the step cannot go further.
+  const thinEvidence = basis === 'global' || (p.category !== null && EVIDENCE_THIN_CATEGORIES.has(p.category));
+  if (thinEvidence && !downgraded) confidence = stepDown(confidence);
   return {
     implied_value_usd: implied,
     low_usd: low,
