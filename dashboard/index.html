@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<title>Token Launch Radar — pre-token protocols ranked by peer-implied market cap</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
     <h1>TOKEN LAUNCH RADAR</h1>
-    <p class="tagline">Protocols that record no token yet, ranked by what a launch would be worth. Implied value = TVL × the median market-cap/TVL multiple of trading peers, adjusted for 7-day growth and for time run with no token.</p>
+    <p class="tagline">Protocols that record no token yet, ranked by a peer-implied circulating market cap: TVL × the median market-cap/TVL multiple of trading peers, adjusted for 7-day growth and for time run with no token. A circulating-cap proxy built from peers' market caps — not a fully diluted value, and not a prediction that a token will launch.</p>
   </div>
   <div class="stats" id="stats"></div>
 </header>
@@ -43,7 +43,7 @@
     <table class="board">
       <thead><tr>
         <th class="num">#</th><th>Protocol</th><th>Category</th><th class="num sortable" data-sort="tvl" title="Sort by TVL">TVL</th><th class="num sortable" data-sort="change" title="Sort by 7-day change">7d</th>
-        <th class="num implied sortable" data-sort="implied" title="Sort by implied value">Implied value · scenario</th><th class="num">Range</th><th class="num">×TVL</th><th>Confidence</th><th>Farm plan</th>
+        <th class="num implied sortable" data-sort="implied" title="Sort by peer-implied cap">Peer-implied cap</th><th class="num">Scenario range</th><th class="num">×TVL</th><th>Confidence</th><th>Farm plan</th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
@@ -51,7 +51,7 @@
   </section>
 
   <section id="live-view" hidden>
-    <p class="live-note">These protocols' tokens already trade, so the radar shows the market's own value and never ranks them. Their market-cap/TVL multiples are the peer book the board is priced from.</p>
+    <p class="live-note">These protocols' tokens already trade, so the radar shows the market's own value and never ranks them. Their market-cap/TVL multiples are the raw material of the board's peer book — screened (no wrappers, staking receipts, exchanges or chains) and deduplicated by token before use.</p>
     <table class="board">
       <thead><tr><th>Protocol</th><th>Category</th><th class="num">Market cap</th><th class="num">TVL</th><th class="num">Mcap × TVL</th><th class="num">7d</th></tr></thead>
       <tbody id="live-rows"></tbody>
@@ -66,11 +66,12 @@
   <details class="method">
     <summary>How the board is priced — model <span id="model-version"></span></summary>
     <ul>
-      <li><strong>Who is on it:</strong> every protocol whose DefiLlama record carries no token (no CoinGecko id, no ticker, no market cap). “Records no token” is the record speaking, not a promise none exists.</li>
-      <li><strong>Who is off it:</strong> wrapped, staked, restaked and bridged products of assets that already trade, staking pools for existing tokens, versioned deployments merged into their parent, and exchanges — each exclusion counted on the board.</li>
-      <li><strong>The price:</strong> implied value = TVL × the median market-cap/TVL multiple of already-trading peers in the same category (a family of like categories when a category has too few peers, the whole market as a last resort), adjusted for 7-day TVL momentum (capped) and for how long the protocol has run with no token.</li>
-      <li><strong>The range</strong> is the peers' interquartile range through the same adjustments; confidence falls when the peer set is thin or the range runs past twenty to one. Bridge, derivatives and aggregator rows — and any row priced off the whole market — are graded one step lower again: the snapshot carries no fee or revenue figures for them, so a TVL multiple is all the evidence there is.</li>
-      <li><strong>Farm plans</strong> are generated from each protocol's category and home chain. No protocol here has announced points or an airdrop in this record: every plan is speculative, and says so.</li>
+      <li><strong>Who is on it:</strong> every protocol whose DefiLlama record carries no token (no usable CoinGecko id or ticker, and no positive market cap). “Records no token” is the record speaking, not a promise none exists.</li>
+      <li><strong>Who is off it:</strong> wrapped, staked, restaked and bridged products of assets that already trade, staking pools for existing tokens, versioned deployments merged into their parent, and exchanges — each exclusion counted on the board. The same screens bar the peer pools: no wrapper, staking receipt, exchange or chain prices a candidate, and deployments of one token count once in a pool.</li>
+      <li><strong>The price:</strong> peer-implied circulating market cap = TVL × the median market-cap/TVL multiple of already-trading peers in the same category (a family of like categories when a category has too few peers, the whole market as a last resort), adjusted for 7-day TVL change (capped) and for how long the protocol has run with no token. Categories that belong to none of the named families skip the family step: the leftover pool mixes unlike businesses — token lockers, a launchpad, AI protocols — that are no comp for the rows it would price, so those rows price off the whole market directly and their rows say so. It is a circulating-cap proxy — built from peers' market caps, not their fully diluted values — and the growth and maturity adjustments are modeling assumptions, not relationships the snapshot establishes. Each detail view also shows the rank the peer multiple alone would give the row, with both adjustments set to 1.</li>
+      <li><strong>The range</strong> is a peer multiple scenario range: the peers' interquartile multiples carried through the same adjustments — cross-sectional peer dispersion, not a confidence interval. Confidence falls when the peer set is thin or the range runs past twenty to one. Bridge, derivatives and aggregator rows — and any row priced off the whole market — are graded one step lower again: the snapshot carries no fee or revenue figures for them, so a TVL multiple is all the evidence there is.</li>
+      <li><strong>Momentum:</strong> the small p-number under a row's 7-day change is its 7-day TVL change percentile within its own category: the population is every snapshot record in the category that reports a 7-day change, ties share their midrank, and the sample size is printed beside the percentile (p62 · n=24). A row whose record reports no 7-day change carries no percentile, and the percentile is suppressed when fewer than 8 records in the category report one. It is display only and never enters the price.</li>
+      <li><strong>Farm plans</strong> are generated from each protocol's category and the chains its record lists. Campaign and token status beyond the snapshot are unverified and no reward is assumed: every plan separates the snapshot's evidence from what must be verified before acting, and says so.</li>
     </ul>
   </details>
 </footer>

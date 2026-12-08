@@ -119,9 +119,13 @@ function renderCoverage() {
     'parent-records-token': 'versions of parents that record a token',
   };
   const parts = Object.entries(r.excluded_by_reason).map(([reason, n]) => `${n} ${labels[reason] ?? reason}`);
+  const famCounts = {};
+  for (const row of ROWS.slice(0, 20)) famCounts[row.family] = (famCounts[row.family] ?? 0) + 1;
+  const [topFam, topFamN] = Object.entries(famCounts).sort((a, b) => b[1] - a[1])[0];
   document.getElementById('coverage').innerHTML =
     `Coverage: <b>${r.protocols}</b> protocols with TVL at or above the ${fmtUSD(RADAR.floor_usd)} snapshot floor = <b>${r.tokenized}</b> already trading + <b>${r.ranked}</b> ranked + <b>${r.excluded}</b> not ranked (${parts.join(' · ')}). ` +
-    `Confidence: <b>high</b> a deep peer set, <b>med</b> a workable one, <b>low</b> thin peers or a peer range past twenty to one; bridge, derivatives and aggregator rows, and any row priced off the whole market, sit one grade lower — the snapshot carries no fee or revenue figures for them.`;
+    `Confidence: <b>high</b> a deep peer set, <b>med</b> a workable one, <b>low</b> thin peers or a peer range past twenty to one; bridge, derivatives and aggregator rows, and any row priced off the whole market, sit one grade lower — the snapshot carries no fee or revenue figures for them. ` +
+    `Concentration: the <b>${esc(topFam)}</b> family holds <b>${topFamN} of the top 20</b> seats — one peer group prices the head of the board, so up there the order mostly tracks TVL.`;
 }
 
 /** One board row. */
@@ -133,7 +137,7 @@ function boardRowHtml(r) {
     <td class="proto"><b>${esc(r.name)}</b>${r.watchlist ? '<span class="wl">◆ watchlist</span>' : ''}<span class="sub">${esc(r.slug)} · ${chains}</span></td>
     <td><span class="chip">${esc(r.category ?? 'Uncategorised')}</span></td>
     <td class="n">${fmtUSD(r.tvl_usd)}</td>
-    <td class="n ${chg}">${fmtPct(r.change_7d)}</td>
+    <td class="n ${chg}">${fmtPct(r.change_7d)}${r.momentum_pct !== null ? `<span class="basis">p${r.momentum_pct} · n=${r.momentum_n}</span>` : ''}</td>
     <td class="imp">${fmtUSD(r.implied_value_usd)}<span class="basis">${esc(r.basis_label.replace(' peers', ''))} · ${r.peer_count} peers</span></td>
     <td class="n range">${fmtUSD(r.implied_low_usd)} – ${fmtUSD(r.implied_high_usd)}</td>
     <td class="n">${(r.implied_value_usd / r.tvl_usd).toFixed(2)}×</td>
@@ -165,11 +169,20 @@ function renderLive() {
   </tr>`).join('');
 }
 
-/** The peer comparison for a detail view: its category's trading peers, or its family's when thin. */
+/**
+ * The peer comparison for a detail view: the pool that actually priced the row — its category
+ * pool on a category basis, its family pool on a family basis — drawn from the same screened,
+ * deduplicated peer book as the price itself. The four shown are illustrative examples nearest
+ * the pool's median, never the pool itself; the note says which, and how large the pool is.
+ */
 function peersFor(row) {
-  const own = RADAR.peers_by_category[row.category] ?? [];
-  if (own.length >= 2) return { peers: own, note: `Trading peers in ${row.category}, the four nearest the category median multiple.` };
-  return { peers: RADAR.peers_by_family[row.family] ?? [], note: `Too few trading peers in ${row.category ?? 'its category'}: the ${row.family} family's four nearest its median multiple.` };
+  if (row.multiple_basis === 'category') {
+    return { peers: RADAR.peers_by_category[row.category] ?? [], note: `Illustrative examples from the pool that priced this row: the four ${row.category} peers nearest its median multiple. The full pool holds ${row.peer_count} peers; these four are not it.` };
+  }
+  if (row.multiple_basis === 'family') {
+    return { peers: RADAR.peers_by_family[row.family] ?? [], note: `Illustrative examples from the pool that priced this row: the four ${row.family} family peers nearest its median multiple. The full pool holds ${row.peer_count} peers; these four are not it.` };
+  }
+  return { peers: RADAR.peers_by_family[row.family] ?? [], note: `This row was priced off all trading protocols in the snapshot. Shown for context only: the four ${row.family} family peers nearest their median — illustrative, not the pool behind the price.` };
 }
 
 /** The board's chrome (controls, pills, coverage line) belongs to the board, not to a detail view. */
@@ -208,33 +221,35 @@ function renderDetail() {
   if (r.change_7d !== null && r.change_7d <= -25) risks.push(`TVL fell ${Math.abs(r.change_7d).toFixed(1)}% in the seven days to the snapshot: check the protocol is still operating before farming it.`);
   if (r.confidence === 'low') risks.push('Low confidence: the peer set behind this price is thin or its range runs wide, so treat the implied value as an order of magnitude, not a target.');
   risks.push('The snapshot records no token for this protocol; that is DefiLlama’s record speaking, and a token the record does not carry would change this row entirely.');
-  risks.push('No points programme or airdrop is announced in this record. The plan builds a genuine usage record; any reward is speculative.');
+  risks.push('Campaign and token status beyond the snapshot are unverified, and no reward is assumed. The plan builds a genuine usage record only.');
   document.getElementById('detail-view').innerHTML = `
     <button class="back" id="back" type="button">← Back to the board</button>
     <div class="detail-head">
       <h2>${esc(r.name)}${r.watchlist ? '<span class="wl">◆ house watchlist</span>' : ''}</h2>
       <p class="sub">${esc(r.slug)} · ${esc(r.category ?? 'Uncategorised')} · ${r.chains.map(esc).join(', ') || 'no chains recorded'} · tracked since ${r.listed_at ?? '—'} · rank #${r.rank} of ${ROWS.length}</p>
-      <p class="why"><b>Why rank #${r.rank}:</b> ${fmtUSD(r.implied_value_usd)} implied = ${fmtUSD(r.tvl_usd)} TVL × ${r.multiple_applied.toFixed(2)}× (${esc(r.basis_label)} median) × ${r.growth_multiplier.toFixed(3)} growth × ${r.maturity_multiplier.toFixed(3)} maturity. The hypothetical asset is a governance token for ${esc(r.name)}; anything it already issues or manages — a stablecoin, a vault share — is not that token.</p>
+      <p class="why"><b>Why rank #${r.rank}:</b> ${fmtUSD(r.implied_value_usd)} peer-implied circulating cap = ${fmtUSD(r.tvl_usd)} TVL × ${r.multiple_applied.toFixed(2)}× (${esc(r.basis_label)} median) × ${r.growth_multiplier.toFixed(3)} growth × ${r.maturity_multiplier.toFixed(3)} maturity. The hypothetical asset is a governance token for ${esc(r.name)}; anything it already issues or manages — a stablecoin, a vault share — is not that token.</p>
     </div>
     <div class="kv">
       <div class="stat"><b>${fmtUSD(r.tvl_usd)}</b><span>TVL</span></div>
       <div class="stat"><b>${fmtPct(r.change_7d)}</b><span>TVL, 7 days</span></div>
-      <div class="stat"><b>${fmtUSD(r.implied_value_usd)}</b><span>Implied value · scenario</span></div>
+      <div class="stat"><b>${fmtUSD(r.implied_value_usd)}</b><span>Peer-implied circulating cap</span></div>
       <div class="stat"><b>${r.age_days === null ? '—' : `${r.age_days}d`}</b><span>Run with no token</span></div>
     </div>
     <div class="detail-grid">
       <div class="card">
-        <h3>How the implied value is derived</h3>
+        <h3>How the peer-implied cap is derived</h3>
         <table>
           <tr><td>TVL (snapshot)</td><td class="v">${fmtFull(r.tvl_usd)}</td></tr>
           <tr><td>Peer multiple applied — ${esc(r.basis_label)}, ${r.peer_count} peers (median ${r.peer_median_multiple.toFixed(2)}×${r.peer_median_multiple !== r.multiple_applied ? `, capped at ${r.multiple_applied.toFixed(2)}×` : ''})</td><td class="v">${r.multiple_applied.toFixed(3)}×</td></tr>
           ${r.growth_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Growth adjustment (7d ${fmtPct(r.growth_pct)})</td><td class="v">×${r.growth_multiplier.toFixed(3)}</td></tr>`}
           ${r.maturity_multiplier.toFixed(3) === '1.000' ? '' : `<tr><td>Maturity adjustment (${r.age_days === null ? 'age unknown' : `${r.age_days} days, no token`})</td><td class="v">×${r.maturity_multiplier.toFixed(3)}</td></tr>`}
-          <tr class="total"><td>Implied value</td><td class="v">${fmtFull(r.implied_value_usd)}</td></tr>
-          <tr><td>Peer range (25th–75th percentile)</td><td class="v">${fmtFull(r.implied_low_usd)} – ${fmtFull(r.implied_high_usd)}</td></tr>
+          <tr class="total"><td>Peer-implied circulating market cap</td><td class="v">${fmtFull(r.implied_value_usd)}</td></tr>
+          <tr><td>Peer multiple scenario range (25th–75th percentile)</td><td class="v">${fmtFull(r.implied_low_usd)} – ${fmtFull(r.implied_high_usd)}</td></tr>
           <tr><td>Confidence</td><td class="v">${r.confidence}</td></tr>
+          <tr><td>Rank on the peer multiple alone (adjustments at ×1)</td><td class="v">#${r.baseline_rank} of ${ROWS.length}</td></tr>
+          <tr><td>7-day momentum within ${esc(r.category ?? 'its category')}</td><td class="v">${r.change_7d === null ? 'no 7-day change recorded' : r.momentum_pct === null ? `only ${r.momentum_n} records report one — too few to place` : `p${r.momentum_pct} of ${r.momentum_n} records · display only`}</td></tr>
         </table>
-        <p class="note">Adjustments are bounded by design — growth ×0.88 to ×1.24, maturity ×0.80 to ×1.00 — so an established protocol sits near parity and the peer multiple does the work. The range is the same derivation at the peer 25th and 75th percentile multiples.</p>
+        <p class="note">The growth and maturity adjustments are modeling assumptions, not relationships the snapshot establishes; they are bounded by design — growth ×0.88 to ×1.24, maturity ×0.80 to ×1.00. On the peer multiple alone this row would rank #${r.baseline_rank}; the two adjustments together ${r.baseline_rank === r.rank ? 'leave it exactly there' : r.baseline_rank > r.rank ? `lift it ${r.baseline_rank - r.rank} place${r.baseline_rank - r.rank === 1 ? '' : 's'}` : `cost it ${r.rank - r.baseline_rank} place${r.rank - r.baseline_rank === 1 ? '' : 's'}`}. The range is a peer multiple scenario range — cross-sectional peer dispersion carried through the same formula, not a confidence interval.</p>
       </div>
       <div class="card">
         <h3>Peers whose tokens already trade</h3>
@@ -290,7 +305,7 @@ function init() {
   document.getElementById('tab-board').addEventListener('click', () => showView('board'));
   document.getElementById('tab-live').addEventListener('click', () => showView('live'));
   document.getElementById('provenance').textContent =
-    `Data: ${RADAR.source} · ${RADAR.reconciliation.protocols} protocols = ${RADAR.reconciliation.tokenized} already trading + ${RADAR.reconciliation.ranked} ranked + ${RADAR.reconciliation.excluded} excluded as derivatives, versions or exchanges · Implied values are this board's own model, not a prediction that a token will launch.`;
+    `Data: ${RADAR.source} · ${RADAR.reconciliation.protocols} protocols = ${RADAR.reconciliation.tokenized} already trading + ${RADAR.reconciliation.ranked} ranked + ${RADAR.reconciliation.excluded} excluded as derivatives, versions or exchanges · Peer-implied caps are this board's own model: a circulating-market-cap proxy from peers' market caps, not a fully diluted value and not a prediction that a token will launch.`;
   document.getElementById('model-version').textContent = RADAR.model_version;
   document.querySelectorAll('th[data-sort]').forEach((th) => th.addEventListener('click', () => {
     state.sort = th.dataset.sort;
